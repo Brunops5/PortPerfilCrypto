@@ -1,4 +1,4 @@
-'''Tests for line-only figures and efficient frontier point labels.'''
+'''Tests for publication figures and their numerical consistency.'''
 
 import sys
 from pathlib import Path
@@ -30,7 +30,7 @@ def captured_figures(monkeypatch):
 def _backtest_results():
     dates = pd.date_range('2024-01-01', periods=10, freq='D')
     return {
-        names.RISK_065: pd.DataFrame(
+        names.RISK_Q25: pd.DataFrame(
             {
                 'portfolio_value': np.linspace(10000, 11000, len(dates)),
             },
@@ -43,6 +43,72 @@ def _backtest_results():
             index=dates,
         ),
     }
+
+
+def test_constituent_membership_preserves_entries_exits_and_reentries():
+    history = pd.DataFrame(
+        {
+            names.QUARTER: ['2025-Q4', '2026-Q1', '2026-Q2'],
+            names.CONSTITUENTS: [
+                ('BTC', 'ETH'),
+                ('BTC', 'SOL'),
+                ('BTC', 'ETH', 'SOL'),
+            ],
+        }
+    )
+
+    membership = visualization._constituent_membership(history)
+
+    assert membership.index.tolist() == ['BTC', 'ETH', 'SOL']
+    assert membership.columns.tolist() == ['2025-Q4', '2026-Q1', '2026-Q2']
+    assert membership.loc['BTC'].tolist() == [1, 1, 1]
+    assert membership.loc['ETH'].tolist() == [1, 0, 1]
+    assert membership.loc['SOL'].tolist() == [0, 1, 1]
+
+
+def test_constituent_eligibility_distinguishes_excluded_members():
+    history = pd.DataFrame(
+        {
+            names.QUARTER: ['2026-Q1'],
+            names.CONSTITUENTS: [('BTC', 'ETH', 'SOL')],
+        },
+        index=pd.to_datetime(['2025-12-01']),
+    )
+    diagnostics = pd.DataFrame(
+        {
+            names.REBALANCE_DATE: pd.to_datetime(['2026-01-05', '2026-01-12']),
+            names.STRATEGY: [names.RISK_Q25, names.RISK_Q25],
+            names.NCI_QUARTER: ['2026-Q1', '2026-Q1'],
+            names.EXCLUDED_CONSTITUENTS: ['SOL', ''],
+        }
+    )
+
+    eligibility, rows = visualization._constituent_eligibility(history, diagnostics)
+
+    assert len(rows) == 2
+    assert eligibility.loc['BTC'].tolist() == [2, 2]
+    assert eligibility.loc['ETH'].tolist() == [2, 2]
+    assert eligibility.loc['SOL'].tolist() == [1, 2]
+
+
+def test_realized_volatility_uses_complete_rebalance_intervals():
+    dates = pd.date_range('2024-01-01', periods=4, freq='D')
+    daily_returns = pd.Series([0.01, -0.01, 0.02, 0.0], index=dates)
+    rebalance_dates = pd.DatetimeIndex(
+        ['2024-01-01', '2024-01-03', '2024-01-05']
+    )
+
+    realized = visualization._realized_volatility_by_rebalance(
+        daily_returns,
+        rebalance_dates,
+    )
+
+    expected = daily_returns.iloc[:2].std(ddof=1) * np.sqrt(
+        names.ANNUALIZATION_FACTOR
+    )
+    assert realized.index.tolist() == [dates[0], dates[2]]
+    assert realized.iloc[0] == pytest.approx(expected)
+    assert realized.iloc[1] == pytest.approx(expected)
 
 
 def test_portfolio_evolution_uses_lines_only(captured_figures):
@@ -93,8 +159,8 @@ def test_efficient_frontier_combines_identical_points(
         index=[rebalance_date],
     )
     weights = {
-        names.RISK_085: identical_weights,
-        names.RISK_105: identical_weights.copy(),
+        names.RISK_Q50: identical_weights,
+        names.RISK_Q75: identical_weights.copy(),
     }
 
     visualization.plot_efficient_frontier(
@@ -104,8 +170,9 @@ def test_efficient_frontier_combines_identical_points(
     )
 
     axes = captured_figures[0].axes[0]
+    assert axes.get_title() == ''
     legend_labels = [text.get_text() for text in axes.legend_.get_texts()]
-    assert 'Moderate (85%) / Aggressive (105%)' in legend_labels
+    assert 'Moderada (Q50) / Agressiva (Q75)' in legend_labels
     assert not axes.texts
 
 
@@ -142,7 +209,7 @@ def test_single_point_frontier_keeps_coincident_portfolio_visible(
 
     visualization.plot_efficient_frontier(
         returns,
-        {names.RISK_065: weights},
+        {names.RISK_Q25: weights},
         n_random=100,
     )
 

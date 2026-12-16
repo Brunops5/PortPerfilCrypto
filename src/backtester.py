@@ -178,6 +178,42 @@ def calculate_metrics(
     }
 
 
+def calculate_yearly_metrics(
+    results: Dict[str, pd.DataFrame],
+) -> pd.DataFrame:
+    '''Calculate net performance metrics for each calendar year.
+
+    Each year's first daily return is included through an inferred opening
+    value, so the first rebalance and transaction costs are not discarded.
+    '''
+    rows = []
+    for name, result in results.items():
+        if not isinstance(result.index, pd.DatetimeIndex):
+            raise ValueError('Yearly metrics require a DatetimeIndex.')
+
+        for year, group in result.groupby(result.index.year):
+            metrics = calculate_metrics(
+                group[names.PORTFOLIO_VALUE],
+                group[names.DAILY_RETURN],
+            )
+            rows.append(
+                {
+                    names.STRATEGY: name,
+                    names.YEAR: int(year),
+                    names.START_DATE: group.index[0].date().isoformat(),
+                    names.END_DATE: group.index[-1].date().isoformat(),
+                    names.OBSERVATIONS: len(group),
+                    **metrics,
+                    names.TOTAL_TURNOVER: float(group[names.TURNOVER].sum()),
+                    names.TOTAL_TRANSACTION_COST: float(
+                        group[names.TRANSACTION_COST].sum()
+                    ),
+                }
+            )
+
+    return pd.DataFrame(rows)
+
+
 def run_full_backtest(
     daily_returns: pd.DataFrame,
     weights_dict: Dict[str, pd.DataFrame],
@@ -251,3 +287,7 @@ def save_backtest_results(
     metrics_path = outdir / names.METRICS_SUMMARY_FILENAME
     metrics_df.to_csv(metrics_path)
     print(f'[SAVED] Metrics: {metrics_path}')
+
+    yearly_path = outdir / names.METRICS_YEARLY_FILENAME
+    calculate_yearly_metrics(results).to_csv(yearly_path, index=False)
+    print(f'[SAVED] Yearly metrics: {yearly_path}')

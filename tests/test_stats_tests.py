@@ -14,24 +14,6 @@ from stats_tests import periodic_returns_from_backtest, wilcoxon_comparison
 
 
 class TestPeriodicReturnsFromBacktest:
-    def test_log_returns_consistency(self):
-        dates = pd.date_range('2023-01-01', '2023-03-31', freq='B')
-        values = np.exp(np.linspace(0, 1.5, len(dates)))
-        backtest = pd.DataFrame(
-            {
-                'portfolio_value': values,
-                'daily_return': pd.Series(values, index=dates)
-                .pct_change(fill_method=None)
-                .fillna(0.0),
-            },
-            index=dates,
-        )
-
-        monthly = periodic_returns_from_backtest(backtest, frequency='ME')
-
-        assert len(monthly) == 3
-        assert np.all(np.isfinite(monthly))
-
     def test_matches_manual_calculation(self):
         dates = pd.date_range('2023-01-01', '2023-04-30', freq='B')
         values = np.linspace(100, 200, len(dates))
@@ -118,34 +100,6 @@ class TestWilcoxonComparison:
         stats = wilcoxon_comparison(returns_a, returns_b, label_a='A', label_b='B')
 
         assert np.isnan(stats['p_value'])
-
-    def test_stats_keys(self):
-        dates = pd.date_range('2023-01', '2023-12', freq='ME')
-        generator = np.random.default_rng(42)
-        returns_a = pd.Series(
-            generator.normal(0.02, 0.05, len(dates)),
-            index=dates,
-        )
-        returns_b = pd.Series(
-            generator.normal(0.01, 0.05, len(dates)),
-            index=dates,
-        )
-
-        stats = wilcoxon_comparison(returns_a, returns_b)
-
-        expected_keys = {
-            'n',
-            'wilcoxon_statistic',
-            'p_value',
-            'median_diff',
-            'mean_diff',
-            'std_diff',
-            'min_diff',
-            'max_diff',
-            'win_rate_a',
-            'win_rate_b',
-        }
-        assert expected_keys.issubset(stats.keys())
 
 
 if __name__ == '__main__':

@@ -81,22 +81,29 @@ def constituent_record_for_date(
 
 def estimate_inputs(
     simple_returns: pd.DataFrame,
+    ema_span: Optional[int] = None,
 ) -> Tuple[pd.Series, pd.DataFrame, Dict]:
-    '''Estimate annualized expected returns and covariance.
+    '''Estimate annualized EMA expected returns and sample covariance.
 
-    PyPortfolioOpt calculates the historical mean and sample covariance. The
-    annualization factor is 365 because cryptocurrency markets trade every day.
-    Spectral correction removes small negative eigenvalues caused by numerical
-    noise. Both pre- and post-correction eigenvalues are kept for validation.
+    The exponentially weighted mean emphasizes recent observations and uses
+    simple returns with 365-day annualization. Spectral correction removes small
+    negative eigenvalues caused by numerical noise.
     '''
     if simple_returns.empty or simple_returns.shape[1] < 2:
         raise ValueError('Returns from at least two assets are required.')
     if simple_returns.isna().any().any():
         raise ValueError('The estimation window contains missing values.')
 
-    mu = expected_returns.mean_historical_return(
+    optimization_config = CONFIG[names.OPTIMIZATION]
+    if ema_span is None:
+        ema_span = optimization_config.get(names.EMA_SPAN, names.DEFAULT_EMA_SPAN)
+    if not isinstance(ema_span, int) or ema_span <= 0:
+        raise ValueError('ema_span must be a positive integer.')
+
+    mu = expected_returns.ema_historical_return(
         simple_returns,
         returns_data=True,
+        span=ema_span,
         frequency=names.ANNUALIZATION_FACTOR,
     )
 
@@ -112,6 +119,8 @@ def estimate_inputs(
     min_eigenvalue_after = float(np.linalg.eigvalsh(covariance.values).min())
 
     diagnostics = {
+        names.EXPECTED_RETURN_METHOD: names.EMA_HISTORICAL_RETURN,
+        names.EMA_SPAN: ema_span,
         names.MIN_EIGENVALUE_BEFORE: min_eigenvalue_before,
         names.MIN_EIGENVALUE_AFTER: min_eigenvalue_after,
         names.COVARIANCE_PSD: min_eigenvalue_after >= -1e-10,
@@ -119,11 +128,35 @@ def estimate_inputs(
     return mu, covariance, diagnostics
 
 
+def calculate_volatility_targets(
+    covariance: pd.DataFrame,
+    profiles: Dict,
+) -> Dict[str, float]:
+    '''Calculate each profile target from individual asset volatilities.'''
+    individual_volatilities = np.sqrt(np.diag(covariance))
+    targets = {}
+
+    for profile_key, profile_config in profiles.items():
+        quantile = profile_config[names.TARGET_QUANTILE]
+        if not 0 < quantile < 1:
+            raise ValueError('target_quantile must be between zero and one.')
+
+        target = np.percentile(
+            individual_volatilities,
+            quantile * 100,
+            method='linear',
+        )
+        targets[profile_key] = float(target)
+
+    return targets
+
+
 def optimize_portfolio(
     simple_returns: pd.DataFrame,
     target_volatility: float,
     min_weight: float = 0.0,
     max_weight: float = 1.0,
+    ema_span: Optional[int] = None,
 ) -> Tuple[np.ndarray, Dict]:
     '''Maximize expected return without exceeding annualized volatility.
 
@@ -136,7 +169,10 @@ def optimize_portfolio(
     if not 0 <= min_weight <= max_weight <= 1:
         raise ValueError('Weight bounds must satisfy 0 <= min <= max <= 1.')
 
-    mu, covariance, covariance_info = estimate_inputs(simple_returns)
+    mu, covariance, covariance_info = estimate_inputs(
+        simple_returns,
+        ema_span=ema_span,
+    )
     bounds = (min_weight, max_weight)
 
     minimum_frontier = EfficientFrontier(
@@ -263,6 +299,7 @@ def run_rolling_optimization(
     daily_returns: pd.DataFrame,
     profiles: Optional[Dict] = None,
     constituent_history: Optional[pd.DataFrame] = None,
+    ema_span: Optional[int] = None,
 ) -> Tuple[Dict[str, pd.DataFrame], pd.DataFrame]:
     '''Optimize every risk profile on each valid rebalance date.
 
@@ -313,8 +350,14 @@ def run_rolling_optimization(
             f'Assets: {eligible}'
         )
 
+        _, covariance, _ = estimate_inputs(
+            estimation_returns,
+                ema_span=ema_span,
+        )
+        targets = calculate_volatility_targets(covariance, profiles)
+
         for profile_key, profile_config in profiles.items():
-            target_volatility = profile_config[names.TARGET_VOLATILITY]
+            target_volatility = targets[profile_key]
             profile_name = profile_config[names.PROFILE_NAME]
             try:
                 weights, info = optimize_portfolio(
@@ -322,6 +365,7 @@ def run_rolling_optimization(
                     target_volatility=target_volatility,
                     min_weight=optimization_config[names.MIN_WEIGHT],
                     max_weight=optimization_config[names.MAX_WEIGHT],
+                                ema_span=ema_span,
                 )
             except Exception as exc:
                 raise RuntimeError(
@@ -336,6 +380,7 @@ def run_rolling_optimization(
                 {
                     names.REBALANCE_DATE: rebalance_date,
                     names.STRATEGY: profile_key,
+                    names.TARGET_QUANTILE: profile_config[names.TARGET_QUANTILE],
                     names.OBSERVATIONS: len(estimation_returns),
                     names.NCI_EFFECTIVE_DATE: constituent_record.name,
                     names.NCI_QUARTER: constituent_record[names.QUARTER],

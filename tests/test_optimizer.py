@@ -12,6 +12,7 @@ SRC_DIR = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC_DIR))
 
 from optimizer import (
+    calculate_volatility_targets,
     constituent_record_for_date,
     estimate_inputs,
     load_constituent_history,
@@ -35,12 +36,13 @@ def returns():
     )
 
 
-def test_estimate_inputs_matches_library_defaults(returns):
-    mu, covariance, _ = estimate_inputs(returns)
+def test_estimate_inputs_ema_matches_library(returns):
+    mu, covariance, info = estimate_inputs(returns, ema_span=500)
 
-    expected_mu = expected_returns.mean_historical_return(
+    expected_mu = expected_returns.ema_historical_return(
         returns,
         returns_data=True,
+        span=500,
         frequency=365,
     )
     expected_covariance = risk_models.sample_cov(
@@ -51,6 +53,8 @@ def test_estimate_inputs_matches_library_defaults(returns):
 
     pd.testing.assert_series_equal(mu, expected_mu)
     pd.testing.assert_frame_equal(covariance, expected_covariance)
+    assert info['expected_return_method'] == 'ema_historical'
+    assert info['ema_span'] == 500
 
 
 def test_covariance_is_psd_after_fix(returns):
@@ -58,6 +62,24 @@ def test_covariance_is_psd_after_fix(returns):
 
     assert info['covariance_psd']
     assert np.linalg.eigvalsh(covariance.values).min() >= -1e-10
+
+
+def test_volatility_targets_use_linear_interpolation():
+    covariance = pd.DataFrame(
+        np.diag([0.04, 0.09, 0.16, 0.25]),
+        columns=['A', 'B', 'C', 'D'],
+    )
+    profiles = {
+        'q25': {'target_quantile': 0.25},
+        'q50': {'target_quantile': 0.50},
+        'q75': {'target_quantile': 0.75},
+    }
+
+    targets = calculate_volatility_targets(covariance, profiles)
+
+    assert targets['q25'] == pytest.approx(0.275)
+    assert targets['q50'] == pytest.approx(0.350)
+    assert targets['q75'] == pytest.approx(0.425)
 
 
 def test_weights_and_target_risk(returns):
@@ -93,7 +115,7 @@ def test_more_risk_cannot_reduce_optimal_expected_return(returns):
 
 
 def test_rolling_weights_begin_on_monday_and_have_no_lookahead(returns):
-    profiles = {'test': {'name': 'Test', 'target_volatility': 0.9}}
+    profiles = {'test': {'name': 'Test', 'target_quantile': 0.50}}
     history = pd.DataFrame(
         {
             'quarter': ['test'],
@@ -115,6 +137,21 @@ def test_rolling_weights_begin_on_monday_and_have_no_lookahead(returns):
     assert differences.eq(pd.Timedelta(days=7)).all()
     assert diagnostics.iloc[0]['observations'] == 365
     assert weights['test'].index.equals(weights['benchmark'].index)
+
+    estimation_returns = returns.loc[
+        (returns.index >= first_date - pd.DateOffset(months=12))
+        & (returns.index < first_date)
+    ]
+    _, covariance, _ = estimate_inputs(estimation_returns)
+    individual_volatilities = np.sqrt(np.diag(covariance))
+    expected_target = np.percentile(
+        individual_volatilities,
+        50,
+        method='linear',
+    )
+    assert diagnostics.iloc[0]['target_quantile'] == 0.50
+    assert diagnostics.iloc[0]['target_volatility'] == pytest.approx(expected_target)
+    assert diagnostics['target_volatility'].nunique() > 1
 
 
 def test_historical_constituents_are_point_in_time():

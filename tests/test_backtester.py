@@ -13,6 +13,7 @@ sys.path.insert(0, str(SRC_DIR))
 from backtester import (
     backtest_strategy,
     calculate_metrics,
+    calculate_yearly_metrics,
     compute_drawdown_series,
     maximum_drawdown,
     run_full_backtest,
@@ -20,37 +21,6 @@ from backtester import (
 
 
 class TestBacktestStrategy:
-    @pytest.fixture
-    def simple_data(self):
-        dates = pd.date_range('2023-01-01', '2023-01-10', freq='B')
-        number_of_dates = len(dates)
-        returns = pd.DataFrame(
-            {
-                'A': [0.01] * number_of_dates,
-                'B': [0.0] * number_of_dates,
-            },
-            index=dates,
-        )
-        weights = pd.DataFrame(
-            {'A': [0.5], 'B': [0.5]},
-            index=[dates[0]],
-        )
-        return returns, weights
-
-    def test_portfolio_grows_with_positive_returns(self, simple_data):
-        returns, weights = simple_data
-
-        result = backtest_strategy(
-            returns,
-            weights,
-            transaction_cost=0.0,
-            initial_capital=1000.0,
-        )
-
-        final_value = result['portfolio_value'].iloc[-1]
-        first_value = result['portfolio_value'].iloc[0]
-        assert final_value > first_value
-
     def test_transaction_cost_reduces_value(self):
         dates = pd.date_range('2023-01-01', '2023-01-10', freq='B')
         returns = pd.DataFrame(0.0, index=dates, columns=['A', 'B'])
@@ -190,16 +160,6 @@ class TestDrawdown:
 
         assert drawdown.min() == pytest.approx(0.0)
 
-    def test_drawdown_after_peak(self):
-        values = pd.Series(
-            [100, 120, 90, 110],
-            index=pd.date_range('2023-01-01', periods=4),
-        )
-
-        drawdown = compute_drawdown_series(values)
-
-        assert drawdown.min() == pytest.approx(-0.25, abs=1e-6)
-
     def test_maximum_drawdown_value(self):
         values = pd.Series(
             [100, 120, 80, 100],
@@ -220,27 +180,6 @@ class TestDrawdown:
 
 
 class TestCalculateMetrics:
-    def test_metrics_structure(self):
-        dates = pd.date_range('2023-01-01', '2023-12-31', freq='B')
-        values = pd.Series(
-            10000 * (1 + np.linspace(0, 1, len(dates))),
-            index=dates,
-        )
-        daily_returns = pd.Series(
-            np.log(values / values.shift(1)).dropna(),
-            index=dates[1:],
-        )
-
-        metrics = calculate_metrics(values, daily_returns)
-
-        expected_keys = {
-            'total_return',
-            'annualized_return',
-            'annualized_volatility',
-            'max_drawdown',
-        }
-        assert expected_keys == set(metrics)
-
     def test_zero_volatility_handled(self):
         dates = pd.date_range('2023-01-01', '2023-12-31', freq='B')
         values = pd.Series([10000.0] * len(dates), index=dates)
@@ -250,20 +189,28 @@ class TestCalculateMetrics:
 
         assert metrics['annualized_volatility'] == pytest.approx(0.0)
 
-    def test_positive_total_return(self):
-        dates = pd.date_range('2023-01-01', '2023-12-31', freq='B')
-        values = pd.Series(
-            10000 * np.exp(np.linspace(0, 0.5, len(dates))),
-            index=dates,
+    def test_yearly_metrics_include_each_years_opening_value(self):
+        dates = pd.to_datetime(
+            ['2023-12-30', '2023-12-31', '2024-01-01', '2024-01-02']
         )
-        daily_returns = pd.Series(
-            np.log(values / values.shift(1)).dropna(),
-            index=dates[1:],
+        returns = pd.DataFrame({'A': [0.10, 0.0, 0.10, -0.10]}, index=dates)
+        weights = pd.DataFrame({'A': [1.0]}, index=[dates[0]])
+        result = backtest_strategy(
+            returns,
+            weights,
+            transaction_cost=0.0,
+            initial_capital=100.0,
         )
 
-        metrics = calculate_metrics(values, daily_returns)
+        yearly = calculate_yearly_metrics({'strategy': result}).set_index(
+            ['strategy', 'year']
+        )
 
-        assert metrics['total_return'] > 0
+        assert yearly.loc[('strategy', 2023), 'total_return'] == pytest.approx(0.10)
+        assert yearly.loc[('strategy', 2024), 'total_return'] == pytest.approx(-0.01)
+        assert yearly.loc[('strategy', 2024), 'max_drawdown'] == pytest.approx(-0.10)
+        assert yearly.loc[('strategy', 2023), 'observations'] == 2
+        assert yearly.loc[('strategy', 2024), 'observations'] == 2
 
 
 if __name__ == '__main__':

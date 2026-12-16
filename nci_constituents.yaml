@@ -59,3 +59,9 @@ schedule:
   - effective_date: '2025-12-01'
     quarter: '2025-Q4'
     constituents: [BTC, ETH, LINK, XLM, SOL, XRP, ADA]
+  - effective_date: '2026-03-02'
+    quarter: '2026-Q1'
+    constituents: [BTC, ETH, LINK, XLM, SOL, XRP, ADA]
+  - effective_date: '2026-06-01'
+    quarter: '2026-Q2'
+    constituents: [BTC, ETH, LINK, XLM, BCH, SOL, XRP, ADA]

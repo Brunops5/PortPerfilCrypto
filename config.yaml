@@ -2,13 +2,13 @@
 
 # Analysis period in YYYY-MM-DD format.
 start_date: '2022-01-01'
-end_date: '2025-12-31'
+end_date: '2026-06-30'
 
 # Rolling estimation window and Monday-to-Sunday rebalance periods.
 estimation_window_months: 12
 rebalance_frequency: 'W-MON'
 
-# Union of historical NCI constituents from 2022 to 2025. This list controls
+# Union of historical NCI constituents from 2022 to mid-2026. This list controls
 # data collection only; paths.constituent_history controls daily eligibility.
 assets:
   - BTC
@@ -30,20 +30,22 @@ assets:
   - AVAX
   - MATIC
 
-# Experimental annualized volatility ceilings. Profile names are relative to
-# this study, not universal investor suitability categories.
+# Annualized volatility ceilings recalculated from the cross-section of
+# individual asset volatilities in each estimation window. Profile names are
+# relative to this study, not universal investor suitability categories.
 profiles:
-  risk_065:
-    target_volatility: 0.65
-    name: 'Conservative (65%)'
-  risk_085:
-    target_volatility: 0.85
-    name: 'Moderate (85%)'
-  risk_105:
-    target_volatility: 1.05
-    name: 'Aggressive (105%)'
+  risk_q25:
+    target_quantile: 0.25
+    name: 'Conservative (Q25)'
+  risk_q50:
+    target_quantile: 0.50
+    name: 'Moderate (Q50)'
+  risk_q75:
+    target_quantile: 0.75
+    name: 'Aggressive (Q75)'
 
 optimization:
+  ema_span: 500                 # EMA span fixed before the experiment; not tuned to results.
   min_weight: 0.0            # Long-only portfolios.
   max_weight: 1.0            # No additional concentration cap.
   min_observations: 300      # Required observations in each estimation window.

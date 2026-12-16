@@ -42,15 +42,24 @@ def run_pipeline(force_download: bool = False) -> bool:
 
     results_dir = PROJECT_ROOT / Path(CONFIG[names.PATHS][names.RESULTS]).expanduser()
     reports_dir = PROJECT_ROOT / Path(CONFIG[names.PATHS][names.REPORTS]).expanduser()
+    ema_span = CONFIG[names.OPTIMIZATION].get(
+        names.EMA_SPAN,
+        names.DEFAULT_EMA_SPAN,
+    )
 
     print('=' * 70)
     print('PORTPERFILCRYPTO — CRYPTOCURRENCY PORTFOLIO OPTIMIZATION')
     print('=' * 70)
+    print(f'Expected return method: {names.EMA_HISTORICAL_RETURN}')
+    print(f'EMA span: {ema_span}')
 
     data = data_main(force_download=force_download)
     daily_returns = data[names.DAILY_SIMPLE]
 
-    weights_dict, optimization_diagnostics = run_rolling_optimization(daily_returns)
+    weights_dict, optimization_diagnostics = run_rolling_optimization(
+        daily_returns,
+        ema_span=ema_span,
+    )
 
     # Stop before the backtest if any optimization result is invalid.
     prevalidation_errors = []
@@ -123,6 +132,8 @@ def run_pipeline(force_download: bool = False) -> bool:
         weights_dict,
         daily_returns,
         outdir=reports_dir / 'figures',
+        optimization_diagnostics=optimization_diagnostics,
+        ema_span=ema_span,
     )
 
     print('\n' + '=' * 70)

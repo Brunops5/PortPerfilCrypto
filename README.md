@@ -24,19 +24,21 @@ covariance matrix, and `w` contains the portfolio weights. The objective is
 implemented with `PyPortfolioOpt.EfficientFrontier.efficient_risk`.
 
 The three scenarios are experimental points on the efficient frontier, not
-universal investor suitability categories:
+universal investor suitability categories. Their volatility ceilings are
+recalculated on every rebalance date:
 
 | Scenario | Maximum estimated annual volatility |
-|---|---:|
-| Conservative (65%) | 65% |
-| Moderate (85%) | 85% |
-| Aggressive (105%) | 105% |
+|---|---|
+| Conservative (Q25) | First quartile of individual asset volatilities |
+| Moderate (Q50) | Median of individual asset volatilities |
+| Aggressive (Q75) | Third quartile of individual asset volatilities |
 
-The 65% target is above the minimum feasible volatility observed in the rolling
-windows. The other targets represent intermediate and higher-risk points. A
-target is a ceiling, not a requirement to use all available risk. If a target is
-infeasible, the optimizer returns the minimum-volatility portfolio and records
-`target_feasible=false`; it never hides the violation.
+The individual volatilities come from the diagonal of the annualized covariance
+matrix. Quantiles use linear interpolation across the assets eligible in that
+window. A target is a ceiling, not a requirement to use all available risk.
+These quartiles are feasible by construction under the long-only, fully invested
+constraints. The optimizer still records `target_feasible` and any numerical
+violation is rejected by validation.
 
 ## Pipeline
 
@@ -49,11 +51,14 @@ infeasible, the optimizer returns the minimum-volatility portfolio and records
 3. **Select the historical universe.** For each rebalance date, select the NCI
    composition already in effect. Assets need at least 300 observations and a
    price no more than seven days old.
-4. **Estimate parameters.** Use PyPortfolioOpt's historical mean and sample
-   covariance with 365-day annualization. Spectral correction handles numerical
-   non-positive-semidefinite covariance matrices.
+4. **Estimate parameters and targets.** Use PyPortfolioOpt's exponentially
+   weighted historical mean with a fixed span of 500 days and sample covariance
+   with 365-day annualization. Spectral correction handles numerical
+   non-positive-semidefinite covariance matrices. Calculate Q25, Q50, and Q75
+   from the individual volatilities on the covariance diagonal.
 5. **Optimize portfolios.** Use only the previous 12 months. The rebalance date
-   itself is excluded from estimation to prevent look-ahead bias.
+   itself is excluded from estimation to prevent look-ahead bias. All profiles
+   share the same window, eligible assets, expected returns, and covariance.
 6. **Build the benchmark.** Assign weight `1/N` to the same eligible assets on
    the same dates.
 7. **Backtest.** Start with US$ 10,000, rebalance weekly, let weights drift
@@ -82,13 +87,13 @@ estimation window. The
 blue points are randomly simulated feasible portfolios. The black curve is not
 an interpolation of those points: it is calculated by solving
 `efficient_risk` repeatedly from the minimum-volatility portfolio to the
-maximum-return portfolio. Vertical dashed lines show the three risk ceilings.
+maximum-return portfolio. Vertical dashed lines show the three quartile-based
+risk ceilings calculated for that window.
 
 If the minimum-volatility and maximum-return portfolios coincide, the efficient
-set is a single point rather than a curve. This occurs in the current last
-window: all estimated expected returns are negative, and the minimum-volatility
-portfolio has the highest (least negative) expected return. The three optimized
-portfolios therefore coincide in this figure.
+set is a single point rather than a curve. This can occur when the asset or
+portfolio with the highest estimated expected return also has the lowest
+estimated volatility.
 
 Identical risk-return portfolios are combined into one point with a combined
 legend label. Their coordinates are never shifted merely to improve readability.
@@ -133,6 +138,10 @@ To download the requested period again instead of using cached data:
 python main.py --force-download
 ```
 
+The main pipeline uses `ema_historical_return` with a fixed span of 500 days and
+writes all artifacts to the original `results/` and `reports/` directories. The
+span is fixed before the run, not selected to improve the backtest.
+
 Run the automated checks with:
 
 ```bash
@@ -145,13 +154,15 @@ make check
 
 All experimental parameters are in `config.yaml`:
 
-- analysis period: 2022-01-01 to 2025-12-31;
+- analysis period: 2022-01-01 to 2026-06-30;
 - estimation window: 12 months;
 - rebalance frequency: weekly, Monday to Sunday;
 - positions: long-only and fully invested;
 - initial capital: US$ 10,000;
 - transaction cost: 0.1% times turnover;
 - annualization: 365 days;
+- expected returns: exponentially weighted historical mean with span 500;
+- volatility targets: Q25, Q50, and Q75 recalculated weekly;
 - primary statistical frequency: weekly;
 - robustness statistical frequency: monthly.
 
@@ -187,10 +198,13 @@ Makefile                 Installation and validation commands
 ~/PortPerfilCrypto/results/optimization/optimization_diagnostics.csv
 ~/PortPerfilCrypto/results/metrics/backtest_<strategy>.csv
 ~/PortPerfilCrypto/results/metrics/metrics_summary.csv
+~/PortPerfilCrypto/results/metrics/metrics_yearly.csv
 ~/PortPerfilCrypto/reports/tables/wilcoxon_weekly.csv
 ~/PortPerfilCrypto/reports/tables/wilcoxon_weekly.md
 ~/PortPerfilCrypto/reports/tables/wilcoxon_monthly_robustness.csv
 ~/PortPerfilCrypto/reports/tables/wilcoxon_monthly_robustness.md
+~/PortPerfilCrypto/reports/figures/nci_constituents.pdf
+~/PortPerfilCrypto/reports/figures/volatility_diagnostics.pdf
 ~/PortPerfilCrypto/reports/figures/portfolio_evolution.pdf
 ~/PortPerfilCrypto/reports/figures/drawdowns.pdf
 ~/PortPerfilCrypto/reports/figures/efficient_frontier.pdf
@@ -203,17 +217,17 @@ The configured execution produced the following out-of-sample results:
 
 | Strategy | Total return | Annualized return | Realized volatility | Max drawdown |
 |---|---:|---:|---:|---:|
-| Conservative (65%) | 221.13% | 47.53% | 59.58% | -37.84% |
-| Moderate (85%) | 113.00% | 28.67% | 73.27% | -43.23% |
-| Aggressive (105%) | 91.71% | 24.23% | 76.38% | -45.78% |
-| Benchmark 1/N | 126.31% | 31.29% | 65.15% | -54.01% |
+| Conservative (Q25) | 82.15% | 18.71% | 69.68% | -73.26% |
+| Moderate (Q50) | 9.38% | 2.60% | 75.80% | -75.92% |
+| Aggressive (Q75) | -10.29% | -3.06% | 79.88% | -77.65% |
+| Benchmark 1/N | 39.09% | 9.90% | 64.60% | -68.47% |
 
 A higher cumulative return does not by itself establish statistical superiority.
 Interpret these results together with risk, drawdown, costs, concentration,
-weekly and monthly Wilcoxon tests, and Holm-adjusted p-values. The historical
-mean is especially unstable for cryptocurrencies, and pure return maximization
-can produce concentrated portfolios. Cash or a risk-free asset is intentionally
-excluded; including either would change the research universe.
+weekly and monthly Wilcoxon tests, and Holm-adjusted p-values. Expected-return
+estimates are especially unstable for cryptocurrencies, and pure return
+maximization can produce concentrated portfolios. Cash or a risk-free asset is
+intentionally excluded; including either would change the research universe.
 
 ## Reproducibility
 
